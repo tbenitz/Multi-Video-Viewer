@@ -1,0 +1,418 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Offline Media Viewer</title>
+    <!-- Tailwind CSS for styling -->
+    <script src="https://cdn.tailwindcss.com"></script>
+    <style>
+        /* Custom font and base styles */
+        body {
+            font-family: 'Inter', sans-serif;
+            overscroll-behavior: none;
+        }
+        /* Ensure video controls are hidden but audio is present */
+        video {
+            /* Let the flex container handle sizing */
+            max-width: 100%;
+            max-height: 100%;
+            object-fit: contain;
+            display: block;
+        }
+        /* Style for the draggable and resizable video wrappers */
+        .video-wrapper {
+            position: absolute;
+            border: 2px solid transparent;
+            box-shadow: 0 4px 12px rgba(0,0,0,0.15);
+            transition: border-color 0.2s ease-in-out, box-shadow 0.2s ease-in-out;
+            /* Use black background for seamless letterboxing */
+            background-color: #000;
+            overflow: hidden;
+            /* Add flex properties to center the video element */
+            display: flex;
+            justify-content: center;
+            align-items: center;
+        }
+        .video-wrapper:hover {
+            border-color: #3b82f6; /* blue-500 */
+        }
+        /* Header for dragging and controls */
+        .video-header {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            height: 40px;
+            background-color: rgba(0, 0, 0, 0.5);
+            color: white;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+            padding: 0 10px;
+            cursor: move;
+            opacity: 0;
+            transition: opacity 0.2s ease-in-out;
+            z-index: 10;
+        }
+        .video-wrapper:hover .video-header {
+            opacity: 1;
+        }
+        /* Pause overlay */
+        .pause-overlay {
+            position: absolute;
+            top: 0;
+            left: 0;
+            width: 100%;
+            height: 100%;
+            background-color: rgba(0, 0, 0, 0.5);
+            display: flex;
+            justify-content: center;
+            align-items: center;
+            pointer-events: none;
+            opacity: 0;
+            transition: opacity 0.2s;
+            z-index: 5;
+        }
+        .video-wrapper.paused .pause-overlay {
+            opacity: 1;
+        }
+        /* Resize handles */
+        .resizer {
+            position: absolute;
+            width: 10px;
+            height: 10px;
+            background: #3b82f6;
+            border: 1px solid white;
+            z-index: 20;
+        }
+        .resizer.bottom-right {
+            bottom: -5px;
+            right: -5px;
+            cursor: nwse-resize;
+        }
+        .resizer.bottom-left {
+            bottom: -5px;
+            left: -5px;
+            cursor: nesw-resize;
+        }
+        .resizer.top-right {
+            top: -5px;
+            right: -5px;
+            cursor: nesw-resize;
+        }
+        .resizer.top-left {
+            top: -5px;
+            left: -5px;
+            cursor: nwse-resize;
+        }
+    </style>
+    <!-- Link Google Font -->
+    <link rel="preconnect" href="https://fonts.googleapis.com">
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+    <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet">
+</head>
+<body class="bg-gray-900 text-white overflow-hidden">
+
+    <!-- Header Controls -->
+    <header class="fixed top-0 left-0 right-0 bg-gray-800 bg-opacity-80 backdrop-blur-sm p-4 z-50 shadow-lg flex items-center justify-between flex-wrap gap-4">
+        <div class="flex items-center gap-4">
+            <h1 class="text-xl font-bold text-white">Media Grid Viewer</h1>
+            <div class="flex items-center gap-2">
+                <label for="video-files" class="cursor-pointer bg-blue-600 hover:bg-blue-700 text-white font-semibold py-2 px-4 rounded-lg transition-colors">
+                    Select Videos
+                </label>
+                <input type="file" id="video-files" multiple accept="video/*" class="hidden">
+                <span id="file-count" class="text-sm text-gray-300">0 files selected</span>
+            </div>
+        </div>
+        
+        <div class="flex items-center gap-6">
+            <div class="flex items-center gap-2">
+                <label for="grid-cols" class="font-medium">Grid Columns:</label>
+                <input type="number" id="grid-cols" value="3" min="1" max="10" class="bg-gray-700 border border-gray-600 rounded-md w-20 p-2 text-center focus:ring-2 focus:ring-blue-500 focus:outline-none">
+            </div>
+            <button id="load-videos" class="bg-green-600 hover:bg-green-700 text-white font-bold py-2 px-5 rounded-lg transition-colors">Load</button>
+        </div>
+
+        <div class="flex items-center gap-2">
+            <label for="global-volume" class="font-medium">Global Volume:</label>
+            <input type="range" id="global-volume" min="0" max="1" step="0.01" value="0.5" class="w-40 accent-blue-500">
+        </div>
+    </header>
+
+    <!-- Main container for video frames -->
+    <main id="video-container" class="w-full relative">
+        <!-- Videos will be dynamically inserted here -->
+    </main>
+
+    <!-- Instructions Overlay -->
+    <div id="instructions" class="absolute inset-0 flex items-center justify-center bg-gray-900 bg-opacity-90 z-40">
+        <div class="text-center p-8 max-w-2xl">
+            <h2 class="text-3xl font-bold mb-4">Welcome to the Offline Media Viewer</h2>
+            <p class="text-lg text-gray-300 mb-6">
+                1. Click 'Select Videos' to choose your local media files.<br>
+                2. Set the number of columns for the initial grid layout.<br>
+                3. Click 'Load' to display your videos.
+            </p>
+            <ul class="text-left list-disc list-inside space-y-2 text-gray-400">
+                <li><strong class="text-white">Click a video frame</strong> to pause or play it individually.</li>
+                <li>Press the <strong class="text-white">Space Bar</strong> to pause or play all videos at once.</li>
+                <li>Use the <strong class="text-white">sliders</strong> to adjust individual or global volume.</li>
+                <li><strong class="text-white">Drag the header</strong> of a video frame to move it.</li>
+                <li><strong class="text-white">Drag the corners</strong> of a video frame to resize it.</li>
+            </ul>
+        </div>
+    </div>
+
+    <script>
+        document.addEventListener('DOMContentLoaded', () => {
+            // DOM Elements
+            const videoContainer = document.getElementById('video-container');
+            const fileInput = document.getElementById('video-files');
+            const fileCountSpan = document.getElementById('file-count');
+            const gridColsInput = document.getElementById('grid-cols');
+            const loadBtn = document.getElementById('load-videos');
+            const globalVolumeSlider = document.getElementById('global-volume');
+            const instructions = document.getElementById('instructions');
+            const header = document.querySelector('header');
+
+            let allPaused = false;
+            let videoFiles = [];
+
+            // --- Layout Adjustment ---
+            function adjustLayout() {
+                const headerHeight = header.offsetHeight;
+                videoContainer.style.marginTop = `${headerHeight}px`;
+                videoContainer.style.height = `calc(100vh - ${headerHeight}px)`;
+            }
+
+            // Adjust layout on initial load and on window resize
+            adjustLayout();
+            window.addEventListener('resize', () => {
+                adjustLayout();
+                // Re-create the grid if videos are already loaded to fit the new size
+                if (videoFiles.length > 0) {
+                    createVideoGrid();
+                }
+            });
+
+            // --- File Input Handling ---
+            fileInput.addEventListener('change', () => {
+                videoFiles = Array.from(fileInput.files);
+                fileCountSpan.textContent = `${videoFiles.length} file(s) selected`;
+            });
+
+            // --- Load Videos ---
+            loadBtn.addEventListener('click', () => {
+                if (videoFiles.length === 0) {
+                    // Using alert as it was in the original code, but a custom modal is better practice.
+                    alert('Please select video files first.');
+                    return;
+                }
+                instructions.style.display = 'none';
+                createVideoGrid();
+            });
+
+            // --- Create Video Grid ---
+            function createVideoGrid() {
+                videoContainer.innerHTML = ''; // Clear previous videos
+                const cols = parseInt(gridColsInput.value, 10);
+                const containerWidth = videoContainer.clientWidth;
+                const containerHeight = videoContainer.clientHeight;
+                
+                const totalVideos = videoFiles.length;
+                const rows = Math.ceil(totalVideos / cols);
+
+                const videoWidth = containerWidth / cols;
+                const videoHeight = containerHeight / rows;
+
+                videoFiles.forEach((file, index) => {
+                    const row = Math.floor(index / cols);
+                    const col = index % cols;
+
+                    const videoWrapper = document.createElement('div');
+                    videoWrapper.className = 'video-wrapper rounded-lg';
+                    videoWrapper.style.left = `${col * videoWidth}px`;
+                    videoWrapper.style.top = `${row * videoHeight}px`;
+                    videoWrapper.style.width = `${videoWidth}px`;
+                    videoWrapper.style.height = `${videoHeight}px`;
+
+                    const videoURL = URL.createObjectURL(file);
+                    
+                    videoWrapper.innerHTML = `
+                        <div class="video-header">
+                            <span class="truncate text-xs">${file.name}</span>
+                            <input type="range" min="0" max="1" step="0.01" value="${globalVolumeSlider.value}" class="individual-volume w-24 accent-blue-500">
+                        </div>
+                        <video loop autoplay muted playsinline src="${videoURL}"></video>
+                        <div class="pause-overlay">
+                             <svg xmlns="http://www.w3.org/2000/svg" width="64" height="64" fill="currentColor" class="bi bi-play-fill text-white opacity-75" viewBox="0 0 16 16"><path d="m11.596 8.697-6.363 3.692c-.54.313-1.233-.066-1.233-.697V4.308c0-.63.692-1.01 1.233-.696l6.363 3.692a.802.802 0 0 1 0 1.393z"/></svg>
+                        </div>
+                        <div class="resizer bottom-right rounded-full"></div>
+                        <div class="resizer bottom-left rounded-full"></div>
+                        <div class="resizer top-right rounded-full"></div>
+                        <div class="resizer top-left rounded-full"></div>
+                    `;
+                    
+                    videoContainer.appendChild(videoWrapper);
+                    const video = videoWrapper.querySelector('video');
+                    video.volume = globalVolumeSlider.value;
+                    // Muted by default, unmute on first interaction to allow autoplay
+                    video.muted = true;
+
+                    // Unmute all videos on first click anywhere
+                    document.body.addEventListener('click', () => {
+                         document.querySelectorAll('video').forEach(v => v.muted = false);
+                    }, { once: true });
+
+
+                    // --- Event Listeners for each video ---
+                    
+                    // Individual Pause/Play
+                    videoWrapper.addEventListener('click', (e) => {
+                        if (e.target.classList.contains('individual-volume') || e.target.classList.contains('resizer')) return;
+                        if (video.paused) {
+                            video.play();
+                            videoWrapper.classList.remove('paused');
+                        } else {
+                            video.pause();
+                            videoWrapper.classList.add('paused');
+                        }
+                    });
+
+                    // Individual Volume
+                    const individualVolumeSlider = videoWrapper.querySelector('.individual-volume');
+                    individualVolumeSlider.addEventListener('input', (e) => {
+                        video.volume = e.target.value;
+                    });
+                    
+                    // Make draggable and resizable
+                    makeDraggable(videoWrapper);
+                    makeResizable(videoWrapper);
+                });
+            }
+
+            // --- Global Controls ---
+            
+            // Global Pause/Play (Space Bar)
+            document.body.addEventListener('keydown', (e) => {
+                if (e.code === 'Space' && e.target === document.body) {
+                    e.preventDefault();
+                    allPaused = !allPaused;
+                    const videos = document.querySelectorAll('video');
+                    videos.forEach(video => {
+                        const wrapper = video.closest('.video-wrapper');
+                        if (allPaused) {
+                            video.pause();
+                            wrapper.classList.add('paused');
+                        } else {
+                            video.play();
+                            wrapper.classList.remove('paused');
+                        }
+                    });
+                }
+            });
+
+            // Global Volume
+            globalVolumeSlider.addEventListener('input', (e) => {
+                const newVolume = e.target.value;
+                document.querySelectorAll('video').forEach(video => {
+                    video.volume = newVolume;
+                });
+                document.querySelectorAll('.individual-volume').forEach(slider => {
+                    slider.value = newVolume;
+                });
+            });
+
+
+            // --- Draggable and Resizable Logic ---
+
+            function makeDraggable(element) {
+                const header = element.querySelector('.video-header');
+                let offsetX, offsetY;
+
+                const move = (e) => {
+                    element.style.left = `${e.clientX - offsetX}px`;
+                    element.style.top = `${e.clientY - offsetY}px`;
+                };
+
+                const stopMove = () => {
+                    document.removeEventListener('mousemove', move);
+                    document.removeEventListener('mouseup', stopMove);
+                };
+
+                header.addEventListener('mousedown', (e) => {
+                    offsetX = e.clientX - element.offsetLeft;
+                    offsetY = e.clientY - element.offsetTop;
+                    document.addEventListener('mousemove', move);
+                    document.addEventListener('mouseup', stopMove);
+                });
+            }
+
+            function makeResizable(element) {
+                const resizers = element.querySelectorAll('.resizer');
+                let originalWidth, originalHeight, originalX, originalY, originalMouseX, originalMouseY;
+
+                resizers.forEach(resizer => {
+                    resizer.addEventListener('mousedown', (e) => {
+                        e.preventDefault();
+                        e.stopPropagation(); // Prevent parent click
+                        
+                        originalWidth = parseFloat(getComputedStyle(element, null).getPropertyValue('width').replace('px', ''));
+                        originalHeight = parseFloat(getComputedStyle(element, null).getPropertyValue('height').replace('px', ''));
+                        originalX = element.getBoundingClientRect().left;
+                        originalY = element.getBoundingClientRect().top;
+                        originalMouseX = e.pageX;
+                        originalMouseY = e.pageY;
+                        
+                        const resize = (moveEvent) => {
+                            if (resizer.classList.contains('bottom-right')) {
+                                const width = originalWidth + (moveEvent.pageX - originalMouseX);
+                                const height = originalHeight + (moveEvent.pageY - originalMouseY);
+                                if (width > 50) element.style.width = `${width}px`;
+                                if (height > 50) element.style.height = `${height}px`;
+                            } else if (resizer.classList.contains('bottom-left')) {
+                                const width = originalWidth - (moveEvent.pageX - originalMouseX);
+                                const height = originalHeight + (moveEvent.pageY - originalMouseY);
+                                if (width > 50) {
+                                    element.style.width = `${width}px`;
+                                    element.style.left = `${originalX + (moveEvent.pageX - originalMouseX)}px`;
+                                }
+                                if (height > 50) element.style.height = `${height}px`;
+                            } else if (resizer.classList.contains('top-right')) {
+                                const width = originalWidth + (moveEvent.pageX - originalMouseX);
+                                const height = originalHeight - (moveEvent.pageY - originalMouseY);
+                                if (width > 50) element.style.width = `${width}px`;
+                                if (height > 50) {
+                                    element.style.height = `${height}px`;
+                                    element.style.top = `${originalY + (moveEvent.pageY - originalMouseY)}px`;
+                                }
+                            } else { // top-left
+                                const width = originalWidth - (moveEvent.pageX - originalMouseX);
+                                const height = originalHeight - (moveEvent.pageY - originalMouseY);
+                                if (width > 50) {
+                                    element.style.width = `${width}px`;
+                                    element.style.left = `${originalX + (moveEvent.pageX - originalMouseX)}px`;
+                                }
+                                if (height > 50) {
+                                    element.style.height = `${height}px`;
+                                    element.style.top = `${originalY + (moveEvent.pageY - originalMouseY)}px`;
+                                }
+                            }
+                        };
+
+                        const stopResize = () => {
+                            document.removeEventListener('mousemove', resize);
+                            document.removeEventListener('mouseup', stopResize);
+                        };
+
+                        document.addEventListener('mousemove', resize);
+                        document.addEventListener('mouseup', stopResize);
+                    });
+                });
+            }
+        });
+    </script>
+</body>
+</html>
